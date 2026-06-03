@@ -1,0 +1,222 @@
+<script>
+  // ==========================================
+  https://script.google.com/macros/s/AKfycby-WwD7A5XpL_WyiFVVgJI6snQ74iqimoJUj4JCejetS8lWUTUchluLZMYoGdTiTgNLeA/exec
+  // ==========================================
+  const API_URL_GOOGLE = "PASTE_URL_WEB_APP_KAMU_DISINI_YANG_ADA_EXEC_NYA";
+
+  let koordinatSiswa = { lat: 0, lng: 0, jarak: 0 };
+  let dataRadiusAktif = { dalamRadius: false, jarak: 0 };
+  let html5QrcodeScanner = null; 
+  let sedangMemprosesScan = false; 
+
+  const LAT_SEKOLAH = -1.4229177350370725;
+  const LNG_SEKOLAH = 121.12064509293332;
+  const RADIUS_MAKSIMAL_METER = 25000; // 25 KM
+
+  // SISTEM HIT INTERNET (WEB API FETCH)
+  async function tembakApiGoogle(payload) {
+    try {
+      let response = await fetch(API_URL_GOOGLE, {
+        method: "POST",
+        body: JSON.stringify(payload)
+      });
+      return await response.json();
+    } catch (error) {
+      console.error("Gagal koneksi ke Google Server:", error);
+      return null;
+    }
+  }
+
+  // NAVIGASI HALAMAN INTERFACE
+  function pindahHalaman(target) {
+    const hAbsen = document.getElementById('hal-absen');
+    const hJurnal = document.getElementById('hal-jurnal');
+    const hAdmin = document.getElementById('hal-admin');
+    const mAbsen = document.getElementById('m-absen');
+    const mJurnal = document.getElementById('m-jurnal');
+    const mAdmin = document.getElementById('m-admin');
+
+    hAbsen.classList.add('hidden'); hJurnal.classList.add('hidden'); hAdmin.classList.add('hidden');
+    mAbsen.className = mJurnal.className = mAdmin.className = "flex items-center space-x-3 w-full px-4 py-3 rounded-xl text-slate-300 hover:bg-slate-800 hover:text-white font-medium transition";
+
+    if (target === 'absen') {
+      hAbsen.classList.remove('hidden');
+      mAbsen.className = "flex items-center space-x-3 w-full px-4 py-3 rounded-xl bg-emerald-600 text-white font-medium transition shadow-md";
+      mulaiMencariLokasi();
+      setTimeout(() => { aktifkanMataScannerKamera(); }, 500);
+    } else {
+      matikanMataScannerKamera(); 
+      if (target === 'jurnal') {
+        hJurnal.classList.remove('hidden');
+        mJurnal.className = "flex items-center space-x-3 w-full px-4 py-3 rounded-xl bg-emerald-600 text-white font-medium transition shadow-md";
+      } else if (target === 'admin') {
+        hAdmin.classList.remove('hidden');
+        mAdmin.className = "flex items-center space-x-3 w-full px-4 py-3 rounded-xl bg-emerald-600 text-white font-medium transition shadow-md";
+      }
+    }
+  }
+
+  // RADAR GEOLOCATION
+  function mulaiMencariLokasi() {
+    if (!navigator.geolocation) return;
+    navigator.geolocation.getCurrentPosition((posisi) => {
+      koordinatSiswa.lat = posisi.coords.latitude;
+      koordinatSiswa.lng = posisi.coords.longitude;
+      
+      const R = 6371000; 
+      const dLat = (koordinatSiswa.lat - LAT_SEKOLAH) * Math.PI / 180;
+      const dLng = (koordinatSiswa.lng - LNG_SEKOLAH) * Math.PI / 180;
+      const a = Math.sin(dLat/2) * Math.sin(dLat/2) + Math.cos(LAT_SEKOLAH * Math.PI / 180) * Math.cos(koordinatSiswa.lat * Math.PI / 180) * Math.sin(dLng/2) * Math.sin(dLng/2);
+      const c = 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1-a));
+      const jarakMeter = Math.round(R * c);
+      
+      dataRadiusAktif.jarak = jarakMeter;
+      dataRadiusAktif.dalamRadius = (jarakMeter <= RADIUS_MAKSIMAL_METER);
+      
+      eksekusiRenderRadarUI(dataRadiusAktif.dalamRadius, jarakMeter);
+    }, () => {
+      console.warn("Gagal mengunci GPS.");
+    }, { enableHighAccuracy: true });
+  }
+
+  function eksekusiRenderRadarUI(dalamRadius, jarak) {
+    const ping = document.getElementById('sinyal-ping');
+    const status = document.getElementById('sinyal-status');
+    const tStatus = document.getElementById('teks-status-gps');
+    const tJarak = document.getElementById('teks-jarak-gps');
+
+    if (dalamRadius) {
+      ping.className = "animate-ping absolute inline-flex h-full w-full rounded-full bg-emerald-400 opacity-75";
+      status.className = "relative inline-flex rounded-full h-4 w-4 bg-emerald-500";
+      tStatus.className = "font-bold text-emerald-600 text-sm";
+      tStatus.innerText = "GPS Terkunci! Area Jangkauan Aman 🟢";
+      tJarak.innerText = `Jarak deteksi: ${jarak} meter dari pusat sekolah.`;
+    } else {
+      ping.className = "absolute inline-flex h-full w-full rounded-full bg-rose-400 opacity-0";
+      status.className = "relative inline-flex rounded-full h-4 w-4 bg-rose-500";
+      tStatus.className = "font-bold text-rose-600 text-sm";
+      tStatus.innerText = "Akses Terkunci! Di luar Radius Sekolah 🔴";
+      tJarak.innerText = `Jarak Anda ${jarak}m (Batas Maksimal: ${RADIUS_MAKSIMAL_METER}m).`;
+    }
+  }
+
+  // ENGINE UTAMA QR CODE SCANNER
+  function aktifkanMataScannerKamera() {
+    if (html5QrcodeScanner) return; 
+
+    html5QrcodeScanner = new Html5QrcodeScanner("reader", { 
+      fps: 12, 
+      qrbox: { width: 240, height: 240 },
+      rememberLastUsedCamera: true,
+      supportedScanTypes: [Html5QrcodeScanType.SCAN_TYPE_CAMERA] 
+    });
+
+    html5QrcodeScanner.render(onScanSuccess, (msg) => {});
+  }
+
+  function matikanMataScannerKamera() {
+    if (html5QrcodeScanner) {
+      html5QrcodeScanner.clear().then(() => {
+        html5QrcodeScanner = null;
+      }).catch((err) => console.error("Gagal stop engine:", err));
+    }
+  }
+
+  // DETIK-DETIK BACAAAN QR CODE BERHASIL (SISTEM PISAH RANJANG FETCH)
+  async function onScanSuccess(decodedText, decodedResult) {
+    if (sedangMemprosesScan) return; 
+
+    if (!dataRadiusAktif.dalamRadius) {
+      document.getElementById('absen-status-nama').className = "text-md font-bold text-rose-600 mt-1";
+      document.getElementById('absen-status-nama').innerText = "❌ Scan Ditolak! Anda Berada di luar area radius sekolah!";
+      return;
+    }
+
+    sedangMemprosesScan = true; 
+    const pStatus = document.getElementById('absen-status-nama');
+    const boxHasil = document.getElementById('box-hasil-scan');
+    
+    boxHasil.className = "mb-6 p-4 bg-indigo-50 border border-indigo-200 rounded-xl text-center animate-pulse";
+    pStatus.className = "text-md font-bold text-indigo-600 mt-1";
+    pStatus.innerText = `⚡ Membaca QR NISN: [${decodedText}]...`;
+
+    // MENEMBAK API JALUR BELAKANG
+    let siswa = await tembakApiGoogle({ action: "verifikasiNisn", nisn: decodedText });
+
+    if (siswa && siswa.ketemu) {
+      pStatus.className = "text-md font-bold text-emerald-600 mt-1";
+      pStatus.innerText = `✅ Berhasil Absen: ${siswa.nama} [${siswa.kelas}]`;
+      boxHasil.className = "mb-6 p-4 bg-emerald-50 border border-emerald-200 rounded-xl text-center";
+
+      const dataKirim = {
+        nisn: siswa.nisn,
+        nama: siswa.nama,
+        kelas: siswa.kelas,
+        lat: koordinatSiswa.lat,
+        lng: koordinatSiswa.lng,
+        jarak: dataRadiusAktif.jarak
+      };
+
+      await tembakApiGoogle({ action: "catatKehadiran", dataKirim: dataKirim });
+
+      setTimeout(() => {
+        boxHasil.className = "mb-6 p-4 bg-slate-50 border border-slate-200 rounded-xl text-center";
+        pStatus.className = "text-md font-bold text-slate-700 mt-1 italic";
+        pStatus.innerText = "👋 Silakan, Kartu Siswa selanjutnya...";
+        sedangMemprosesScan = false; 
+      }, 3000);
+
+    } else {
+      pStatus.className = "text-md font-bold text-rose-600 mt-1";
+      pStatus.innerText = `❌ Gagal: ${siswa ? siswa.message : 'Koneksi Server Terputus'}`;
+      boxHasil.className = "mb-6 p-4 bg-rose-50 border border-rose-200 rounded-xl text-center";
+      
+      setTimeout(() => {
+        boxHasil.className = "mb-6 p-4 bg-slate-50 border border-slate-200 rounded-xl text-center";
+        pStatus.className = "text-md font-bold text-slate-700 mt-1 italic";
+        pStatus.innerText = "👋 Silakan coba lagi dengan kartu terdaftar...";
+        sedangMemprosesScan = false;
+      }, 3000);
+    }
+  }
+
+  // GURU SUBMIT JURNAL VIA FETCH
+  async function eksekusiSimpanJurnal() {
+    const dataJurnal = {
+      kelas: document.getElementById('jurnal-kelas').value,
+      mapel: document.getElementById('jurnal-mapel').value,
+      namaGuru: document.getElementById('jurnal-guru').value,
+      materi: document.getElementById('jurnal-materi').value,
+      catatan: document.getElementById('jurnal-catatan').value
+    };
+    let respon = await tembakApiGoogle({ action: "simpanJurnal", dataJurnal: dataJurnal });
+    if (respon) {
+      alert(respon.message); document.getElementById('form-jurnal').reset();
+    }
+  }
+
+  // DROPDOWN KELAS VIA FETCH
+  async function muatUlangSemuaDropdownKelas() {
+    let listKelas = await tembakApiGoogle({ action: "ambilKelas" });
+    if (!listKelas) return;
+    const dropJurnal = document.getElementById('jurnal-kelas');
+    const dropSiswa = document.getElementById('admin-pilih-kelas');
+    const dropRekap = document.getElementById('rekap-pilih-kelas');
+    dropJurnal.innerHTML = dropSiswa.innerHTML = '<option value="">-- Pilih Kelas --</option>';
+    dropRekap.innerHTML = '<option value="">-- Pilih Kelas untuk Dirangkum --</option>';
+    
+    listKelas.forEach((kelas) => {
+      const opt1 = document.createElement('option'); opt1.value = opt1.innerText = kelas;
+      const opt2 = document.createElement('option'); opt2.value = opt2.innerText = kelas;
+      const opt3 = document.createElement('option'); opt3.value = opt3.innerText = kelas;
+      dropJurnal.appendChild(opt1); dropSiswa.appendChild(opt2); dropRekap.appendChild(opt3);
+    });
+  }
+
+  // BOOTING ENGINE
+  window.onload = function() {
+    mulaiMencariLokasi();
+    muatUlangSemuaDropdownKelas();
+    setTimeout(() => { aktifkanMataScannerKamera(); }, 1500);
+  };
+</script>
